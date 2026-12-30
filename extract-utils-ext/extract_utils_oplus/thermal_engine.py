@@ -190,7 +190,9 @@ def decrypt_control_config(data: bytes) -> bytes:
     )
 
 
-def read_control_config(control_config_path: str) -> ControlConfig:
+def read_control_config(
+    control_config_path: str, cpu_limit: str = 'maxCpuFreq'
+) -> ControlConfig:
     root = ET.parse(control_config_path).getroot()
     if root.tag != 'sys_thermal_control_list':
         raise ValueError(f'Failed to parse {control_config_path}')
@@ -206,7 +208,7 @@ def read_control_config(control_config_path: str) -> ControlConfig:
                 if c.get('name') == 'thermal_cpulevel':
                     freqs = [
                         parse_int(freq)
-                        for freq in (level.get('maxCpuFreq') or '').split(',')
+                        for freq in (level.get(cpu_limit) or '').split(',')
                     ]
                     clusters = max(clusters, len(freqs))
                     config.cpu_levels[index] = freqs
@@ -315,8 +317,9 @@ def read_thermal_inputs(
     horae_config_path: str,
     horae_target_config_path: str,
     project_name: str | None = None,
+    cpu_limit: str = 'maxCpuFreq',
 ) -> tuple[ControlConfig, list[str], StatusModel]:
-    control = read_control_config(control_config_path)
+    control = read_control_config(control_config_path, cpu_limit)
     horae = read_horae_config(horae_target_config_path)
 
     project = select_project(horae, project_name)
@@ -344,12 +347,14 @@ def generate_thermal_engine_config(
     horae_config_path: str,
     horae_target_config_path: str,
     project_name: str | None = None,
+    cpu_limit: str = 'maxCpuFreq',
 ) -> str:
     control, sensors, model = read_thermal_inputs(
         control_config_path,
         horae_config_path,
         horae_target_config_path,
         project_name,
+        cpu_limit,
     )
 
     levels = build_levels(control, model)
@@ -445,6 +450,7 @@ def add_generated_thermal_engine_config(
     module: ExtractUtilsModule,
     project_name: str | None = None,
     horae_target_config: str = HORAE_TARGET_CONFIG,
+    cpu_limit: str = 'maxCpuFreq',
 ) -> GeneratedProprietaryFile:
     """
     Generate /vendor/etc/thermal-engine.conf out of the stock
@@ -458,7 +464,9 @@ def add_generated_thermal_engine_config(
     is decrypted by a blob fixup too. horae_target_config is the extracted
     destination path of the target Horae config and has to be extracted by
     the module beforehand. project_name selects its entry, the first one
-    with shell sensors is used if it's missing.
+    with shell sensors is used if it's missing. cpu_limit names the CPU level
+    attribute to apply, 'maxCpuFreq' is the sustained limit and 'boostCeiling'
+    the one stock allows for boosts.
     """
 
     def fix_file_list(file_list: FileList):
@@ -511,6 +519,7 @@ def add_generated_thermal_engine_config(
             find_extracted_file(module, HORAE_CONFIG),
             find_extracted_file(module, horae_target_config),
             project_name,
+            cpu_limit,
         ).strip()
 
         with open(file_path, 'w', encoding='utf-8') as f:
