@@ -22,6 +22,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 .isNotEmpty()
 
         setComponentEnabled(context, EsimSettingsActivity::class.java.name, hasNonRemovableEuicc)
+
+        if (hasNonRemovableEuicc) EsimController(context).connectEnabledProfiles()
     }
 
     private fun setComponentEnabled(context: Context, component: String, enabled: Boolean) {

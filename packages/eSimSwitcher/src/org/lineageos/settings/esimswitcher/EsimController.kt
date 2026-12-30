@@ -16,6 +16,7 @@ import android.os.SystemProperties
 import android.se.omapi.SEService
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.telephony.UiccSlotInfo
 import android.telephony.UiccSlotMapping
 import android.telephony.euicc.EuiccManager
 import android.util.Log
@@ -81,6 +82,41 @@ class EsimController(context: Context) {
         ) {
             "Invalid saved eSIM port assignments"
         }
+    }
+
+    fun connectEnabledProfiles() {
+        if (requestedState.value != null) return
+        Dispatchers.IO.asExecutor().execute {
+            try {
+                val telephony = context.getSystemService(TelephonyManager::class.java)
+                val slots = telephony.uiccSlotsInfo ?: return@execute
+                val current = telephony.simSlotMapping.toList()
+                val corrected = current.map { mapping ->
+                    val slot = slots.getOrNull(mapping.physicalSlotIndex)
+                    val port = if (slot?.isEuicc == true) findStrandedPort(slot, mapping) else null
+                    if (port == null) mapping
+                    else
+                        UiccSlotMapping(
+                            port,
+                            mapping.physicalSlotIndex,
+                            mapping.logicalSlotIndex,
+                            mapping.simType,
+                        )
+                }
+                if (corrected == current) return@execute
+                Log.i(TAG, "Correcting SIM slot mapping from $current to $corrected")
+                telephony.setSimSlotMapping(corrected)
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "Failed to connect enabled eSIM profiles", e)
+            }
+        }
+    }
+
+    // The modem can forget which eUICC port was in use and connect an empty one instead.
+    private fun findStrandedPort(slot: UiccSlotInfo, mapping: UiccSlotMapping): Int? {
+        val connected = slot.ports.firstOrNull { it.portIndex == mapping.portIndex }
+        if (connected == null || !connected.iccId.isNullOrEmpty()) return null
+        return slot.ports.firstOrNull { !it.isActive && !it.iccId.isNullOrEmpty() }?.portIndex
     }
 
     fun toggleEsimState(state: Int, onComplete: (Boolean) -> Unit) {
